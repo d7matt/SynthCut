@@ -177,6 +177,29 @@ export default function SynthCutConsole() {
     }
   }
 
+  async function handleStatusUpdate(jobId: string, status: "done" | "queued") {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Status update failed");
+      setMessage(`Updated job ${jobId} -> ${status}`);
+      await refresh();
+      if (selectedJobId === jobId) {
+        await loadEvents(jobId);
+      }
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Status update failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="mx-auto max-w-4xl space-y-8 p-6">
       <header className="space-y-1">
@@ -310,7 +333,7 @@ export default function SynthCutConsole() {
                   <div className="text-zinc-600">{job.brief.script}</div>
                 )}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   disabled={busy}
                   onClick={() => void loadEvents(job.id)}
@@ -325,6 +348,24 @@ export default function SynthCutConsole() {
                     className="rounded border px-3 py-1.5 text-xs font-medium"
                   >
                     Run
+                  </button>
+                )}
+                {job.status === "needs_review" && (
+                  <button
+                    disabled={busy}
+                    onClick={() => void handleStatusUpdate(job.id, "done")}
+                    className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                  >
+                    Approve
+                  </button>
+                )}
+                {(job.status === "needs_review" || job.status === "failed") && (
+                  <button
+                    disabled={busy}
+                    onClick={() => void handleStatusUpdate(job.id, "queued")}
+                    className="rounded border px-3 py-1.5 text-xs font-medium"
+                  >
+                    Re-queue
                   </button>
                 )}
               </div>
