@@ -32,6 +32,24 @@ interface JobEventRow {
   created_at: string;
 }
 
+function getSafeHttpUrl(meta: Record<string, unknown>, key: string): string | null {
+  const raw = meta[key];
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function getMetaString(meta: Record<string, unknown>, key: string): string | null {
+  const raw = meta[key];
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+}
+
 async function fetchConsoleData() {
   const [bRes, jRes] = await Promise.all([fetch("/api/brands"), fetch("/api/jobs")]);
   const brands = bRes.ok
@@ -410,15 +428,64 @@ export default function SynthCutConsole() {
             </button>
           </div>
           <div className="divide-y rounded-xl border border-zinc-200">
-            {events.map((ev) => (
-              <div key={ev.id} className="flex items-center justify-between gap-4 p-3 text-xs">
-                <div>
-                  <span className="font-semibold">{ev.stage}</span>{" "}
-                  <span className="text-zinc-500">({ev.provider ?? "mock"})</span>
+            {events.map((ev) => {
+              const meta = ev.meta ?? {};
+              const audioUrl = getSafeHttpUrl(meta, "audioUrl");
+              const clipUrl = getSafeHttpUrl(meta, "clipUrl");
+              const cleanedImageUrl = getSafeHttpUrl(meta, "cleanedImageUrl");
+              const runId = getMetaString(meta, "runId");
+
+              return (
+                <div key={ev.id} className="space-y-2 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold">{ev.stage}</span>
+                      <span className="text-zinc-500">({ev.provider ?? "mock"})</span>
+                      {runId && (
+                        <span className="font-mono text-[11px] text-zinc-400">
+                          run:{runId.slice(0, 8)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-mono">${Number(ev.cost_usd ?? 0).toFixed(4)}</div>
+                  </div>
+
+                  {audioUrl && (
+                    <audio controls preload="none" src={audioUrl} className="h-8 w-full max-w-md" />
+                  )}
+
+                  {clipUrl && (
+                    <div className="space-y-1.5">
+                      <video
+                        controls
+                        preload="metadata"
+                        src={clipUrl}
+                        className="max-h-56 rounded border border-zinc-200 bg-black"
+                      />
+                      <a
+                        href={clipUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block text-zinc-600 underline"
+                      >
+                        Open clip in new tab
+                      </a>
+                    </div>
+                  )}
+
+                  {cleanedImageUrl && (
+                    <a
+                      href={cleanedImageUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block text-zinc-600 underline"
+                    >
+                      View cleaned product image
+                    </a>
+                  )}
                 </div>
-                <div className="font-mono">${Number(ev.cost_usd ?? 0).toFixed(4)}</div>
-              </div>
-            ))}
+              );
+            })}
             {events.length === 0 && (
               <div className="p-3 text-xs text-zinc-500">No events recorded yet.</div>
             )}
