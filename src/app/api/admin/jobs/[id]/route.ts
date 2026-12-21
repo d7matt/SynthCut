@@ -1,12 +1,38 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { ADMIN_SESSION_COOKIE, verifyAdminSessionCookie } from "@/lib/auth/admin-session";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function isAuthorizedOperator(request: Request): Promise<{ ok: boolean; status: number; error: string }> {
+  if (!process.env.SYNTHCUT_ADMIN_COOKIE_SECRET) {
+    return { ok: false, status: 503, error: "Session auth is not configured" };
+  }
+
+  const cookieStore = await cookies();
+  const rawCookie = cookieStore.get(ADMIN_SESSION_COOKIE)?.value;
+  if (!verifyAdminSessionCookie(rawCookie)) {
+    return { ok: false, status: 401, error: "Unauthorized" };
+  }
+
+  const originHeader = request.headers.get("origin");
+  if (originHeader && originHeader !== new URL(request.url).origin) {
+    return { ok: false, status: 403, error: "Forbidden origin" };
+  }
+
+  return { ok: true, status: 200, error: "" };
+}
 
 async function forwardMutation(
   request: Request,
   context: { params: Promise<{ id: string }> },
   method: "PATCH" | "DELETE"
 ) {
+  const auth = await isAuthorizedOperator(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
   const { id } = await context.params;
   if (!UUID_RE.test(id)) {
     return NextResponse.json({ error: "Invalid job id" }, { status: 400 });
