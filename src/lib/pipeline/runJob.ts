@@ -10,8 +10,9 @@ interface JobBrief {
 
 export async function runJob(jobId: string) {
   const supabase = createSupabaseAdminClient();
-  const provider = getProviderId();
-  const adapters = getMediaAdapters(provider);
+  const jobProvider = getProviderId();
+  const adapters = getMediaAdapters(jobProvider);
+  const runId = crypto.randomUUID();
 
   const { data: job, error: loadError } = await supabase
     .from("jobs")
@@ -42,20 +43,25 @@ export async function runJob(jobId: string) {
       .eq("id", job.id);
   };
 
-  const logEvent = async (stage: string, costUsd: number, meta: Record<string, unknown>) => {
+  const logEvent = async (
+    stage: string,
+    costUsd: number,
+    meta: Record<string, unknown>,
+    stageProvider: string = jobProvider
+  ) => {
     totalCostUsd += costUsd;
     await supabase.from("job_events").insert({
       job_id: job.id,
       stage,
-      provider,
+      provider: stageProvider,
       cost_usd: costUsd,
-      meta,
+      meta: { ...meta, runId },
     });
   };
 
   try {
     await setStatus("planning");
-    await logEvent("planning", 0, { language, aspectRatio });
+    await logEvent("planning", 0, { language, aspectRatio }, "pipeline");
 
     await setStatus("generating");
 
@@ -64,8 +70,8 @@ export async function runJob(jobId: string) {
           imageUrl: brief.productImageUrl,
           promptHint: "Clean studio product cutout for mobile ad",
         })
-      : { provider, costUsd: 0, data: { cleanedImageUrl: null } };
-    await logEvent("image_cleanup", imageResult.costUsd, imageResult.data);
+      : { provider: "skipped", costUsd: 0, data: { cleanedImageUrl: null } };
+    await logEvent("image_cleanup", imageResult.costUsd, imageResult.data, imageResult.provider);
 
     const hookResult = await adapters.hooks.generateHookClip({
       imageUrl: imageResult.data.cleanedImageUrl ?? brief.productImageUrl,
@@ -73,18 +79,21 @@ export async function runJob(jobId: string) {
       durationSec: 5,
       aspectRatio,
     });
-    await logEvent("hook_video", hookResult.costUsd, hookResult.data);
+    await logEvent("hook_video", hookResult.costUsd, hookResult.data, hookResult.provider);
 
     const voiceResult = await adapters.voices.synthesizeVoice({
       script: brief.script ?? "Check out this new drop today.",
       language,
     });
-    await logEvent("voice_synthesis", voiceResult.costUsd, voiceResult.data);
+    await logEvent("voice_synthesis", voiceResult.costUsd, voiceResult.data, voiceResult.provider);
 
     await setStatus("assembling");
-    await logEvent("assembling", 0, {
-      sandwich: ["hook_video", "user_rough_video_or_photo", "voice_synthesis"],
-    });
+    await logEvent(
+      "assembling",
+      0,
+      { sandwich: ["hook_video", "user_rough_video_or_photo", "voice_synthesis"] },
+      "pipeline"
+    );
 
     await supabase
       .from("jobs")
@@ -111,7 +120,7 @@ export async function runJob(jobId: string) {
       })
       .eq("id", job.id);
 
-    await logEvent("failed", 0, { message, retries: nextRetries, exhausted });
+    await logEvent("failed", 0, { message, retries: nextRetries, exhausted }, "pipeline");
     throw err;
   }
 }
