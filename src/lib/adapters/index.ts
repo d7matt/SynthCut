@@ -1,5 +1,5 @@
 import { synthesizeElevenLabsVoice } from "@/lib/adapters/elevenlabs";
-import { generateFalHookClip } from "@/lib/adapters/fal";
+import { cleanFalProductImage, generateFalHookClip } from "@/lib/adapters/fal";
 
 export type ProviderId = "mock" | "fal" | "replicate" | "elevenlabs";
 
@@ -13,10 +13,17 @@ export function getProviderId(): ProviderId {
   return "mock";
 }
 
+function shouldUseFal(provider: ProviderId): boolean {
+  return provider === "fal" || (!process.env.SYNTHCUT_PROVIDER && Boolean(process.env.FAL_KEY?.trim()));
+}
+
 export function getMediaAdapters(provider: ProviderId = getProviderId()) {
   return {
     images: {
       async cleanProductImage(input: { imageUrl: string; promptHint: string }) {
+        if (shouldUseFal(provider)) {
+          return cleanFalProductImage(input);
+        }
         return {
           provider: "mock",
           costUsd: 0,
@@ -34,7 +41,7 @@ export function getMediaAdapters(provider: ProviderId = getProviderId()) {
         durationSec: number;
         aspectRatio: "9:16" | "1:1" | "16:9";
       }) {
-        if (provider === "fal" || (!process.env.SYNTHCUT_PROVIDER && process.env.FAL_KEY?.trim())) {
+        if (shouldUseFal(provider)) {
           return generateFalHookClip(input);
         }
         return {
