@@ -76,3 +76,60 @@ export async function PATCH(
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { id } = await context.params;
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: "Invalid job id" }, { status: 400 });
+  }
+
+  try {
+    const supabase = createSupabaseAdminClient();
+
+    const { data: existing, error: lookupError } = await supabase
+      .from("jobs")
+      .select("id")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (lookupError) {
+      return NextResponse.json({ error: lookupError.message }, { status: 500 });
+    }
+
+    if (!existing) {
+      return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    }
+
+    const { error: eventsError } = await supabase
+      .from("job_events")
+      .delete()
+      .eq("job_id", id);
+
+    if (eventsError) {
+      return NextResponse.json({ error: eventsError.message }, { status: 500 });
+    }
+
+    const { data: deletedJob, error: deleteError } = await supabase
+      .from("jobs")
+      .delete()
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
+
+    if (deleteError) {
+      return NextResponse.json({ error: deleteError.message }, { status: 500 });
+    }
+
+    if (!deletedJob) {
+      return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    }
+
+    return NextResponse.json({ deleted: true, id: deletedJob.id }, { status: 200 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to delete job";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
