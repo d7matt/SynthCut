@@ -40,6 +40,10 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       brandId?: string;
       aspectRatio?: string;
+      hookPrompt?: string;
+      script?: string;
+      language?: string;
+      productImageUrl?: string;
       brief?: Record<string, unknown>;
     };
 
@@ -49,7 +53,23 @@ export async function POST(request: Request) {
 
     const aspectRatio =
       body.aspectRatio && ALLOWED_RATIOS.has(body.aspectRatio) ? body.aspectRatio : "9:16";
-    const brief = body.brief && typeof body.brief === "object" ? body.brief : {};
+    const rawBrief =
+      body.brief && typeof body.brief === "object" && !Array.isArray(body.brief)
+        ? body.brief
+        : {};
+    const brief: Record<string, unknown> = { ...rawBrief };
+    if (typeof body.hookPrompt === "string" && brief.hookPrompt === undefined) {
+      brief.hookPrompt = body.hookPrompt;
+    }
+    if (typeof body.script === "string" && brief.script === undefined) {
+      brief.script = body.script;
+    }
+    if (typeof body.language === "string" && brief.language === undefined) {
+      brief.language = body.language;
+    }
+    if (typeof body.productImageUrl === "string" && brief.productImageUrl === undefined) {
+      brief.productImageUrl = body.productImageUrl;
+    }
 
     const supabase = createSupabaseAdminClient();
 
