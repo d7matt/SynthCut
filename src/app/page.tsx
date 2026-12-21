@@ -18,6 +18,7 @@ interface JobRow {
   brief?: {
     language?: string;
     hookPrompt?: string;
+    productImageUrl?: string;
     script?: string;
   };
 }
@@ -50,6 +51,7 @@ export default function SynthCutConsole() {
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "1:1" | "16:9">("9:16");
   const [language, setLanguage] = useState<"en" | "lg" | "sw">("en");
   const [hookPrompt, setHookPrompt] = useState("Quick 3-second street-style reveal");
+  const [productImageUrl, setProductImageUrl] = useState("");
   const [script, setScript] = useState(
     "Fresh stock just landed in Kampala. Tap to order before it sells out."
   );
@@ -126,13 +128,19 @@ export default function SynthCutConsole() {
     setBusy(true);
     setMessage(null);
     try {
+      const trimmedImageUrl = productImageUrl.trim();
       const createRes = await fetch("/api/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           brandId,
           aspectRatio,
-          brief: { language, hookPrompt, script },
+          brief: {
+            language,
+            hookPrompt,
+            script,
+            ...(trimmedImageUrl ? { productImageUrl: trimmedImageUrl } : {}),
+          },
         }),
       });
       const createJson = (await createRes.json()) as { job?: { id: string }; error?: string };
@@ -205,7 +213,7 @@ export default function SynthCutConsole() {
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">SynthCut Job Console</h1>
         <p className="text-sm text-zinc-500">
-          Hybrid-sandwich AI video pipeline (mock adapters active for $0 testing).
+          Hybrid-sandwich AI video pipeline (ElevenLabs env-gated; mock fallback active at $0).
         </p>
       </header>
 
@@ -279,6 +287,17 @@ export default function SynthCutConsole() {
             className="rounded border px-3 py-2"
             value={hookPrompt}
             onChange={(e) => setHookPrompt(e.target.value)}
+          />
+        </label>
+
+        <label className="grid gap-1 text-sm">
+          <span className="font-medium">Product Image URL (optional)</span>
+          <input
+            type="url"
+            className="rounded border px-3 py-2"
+            placeholder="https://.../product.png"
+            value={productImageUrl}
+            onChange={(e) => setProductImageUrl(e.target.value)}
           />
         </label>
 
