@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  evaluateRetryGuard,
+  requireMutationAuth,
+  type JobStatus,
+} from "@/lib/jobs/guards";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ALLOWED_STATUSES = new Set(["queued", "needs_review", "done", "failed"]);
+const ALLOWED_STATUSES = new Set<JobStatus>(["queued", "needs_review", "done", "failed"]);
 
 export async function GET(
   _request: Request,
@@ -36,6 +41,9 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const authError = await requireMutationAuth(request);
+  if (authError) return authError;
+
   const { id } = await context.params;
   if (!UUID_RE.test(id)) {
     return NextResponse.json({ error: "Invalid job id" }, { status: 400 });
@@ -43,19 +51,50 @@ export async function PATCH(
 
   try {
     const body = (await request.json()) as { status?: string };
-    if (!body.status || !ALLOWED_STATUSES.has(body.status)) {
+    if (!body.status || !ALLOWED_STATUSES.has(body.status as JobStatus)) {
       return NextResponse.json({ error: "Invalid status transition" }, { status: 400 });
     }
 
+    const nextStatus = body.status as JobStatus;
     const supabase = createSupabaseAdminClient();
+
+    const { data: current, error: loadError } = await supabase
+      .from("jobs")
+      .select("id, status, retries, max_retries")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (loadError) {
+      return NextResponse.json({ error: loadError.message }, { status: 500 });
+    }
+
+    if (!current) {
+      return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    }
+
+    const guard = evaluateRetryGuard({
+      status: current.status as JobStatus,
+      nextStatus,
+      retries: current.retries,
+      max_retries: current.max_retries,
+    });
+
+    if (!guard.ok) {
+      return NextResponse.json({ error: guard.error }, { status: guard.status });
+    }
+
+    const isRetry = nextStatus === "queued" && current.status !== "queued";
+
     const { data: job, error } = await supabase
       .from("jobs")
       .update({
-        status: body.status,
+        status: nextStatus,
+        retries: guard.nextRetries,
+        ...(isRetry ? { error_message: null } : {}),
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)
-      .select("id, brand_id, status, aspect_ratio, actual_cost_usd, updated_at")
+      .select("id, brand_id, status, aspect_ratio, retries, actual_cost_usd, updated_at")
       .single();
 
     if (error || !job) {
@@ -64,10 +103,14 @@ export async function PATCH(
 
     await supabase.from("job_events").insert({
       job_id: job.id,
-      stage: `status_${body.status}`,
+      stage: `status_${nextStatus}`,
       provider: "console",
       cost_usd: 0,
-      meta: { source: "api/jobs/[id]" },
+      meta: {
+        source: "api/jobs/[id]",
+        previous_status: current.status,
+        retries: job.retries,
+      },
     });
 
     return NextResponse.json({ job });
@@ -78,9 +121,12 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const authError = await requireMutationAuth(request);
+  if (authError) return authError;
+
   const { id } = await context.params;
   if (!UUID_RE.test(id)) {
     return NextResponse.json({ error: "Invalid job id" }, { status: 400 });
