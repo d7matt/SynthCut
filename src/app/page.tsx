@@ -22,6 +22,15 @@ interface JobRow {
   };
 }
 
+interface JobEventRow {
+  id: number;
+  stage: string;
+  provider: string | null;
+  cost_usd: number;
+  meta: Record<string, unknown>;
+  created_at: string;
+}
+
 async function fetchConsoleData() {
   const [bRes, jRes] = await Promise.all([fetch("/api/brands"), fetch("/api/jobs")]);
   const brands = bRes.ok
@@ -37,6 +46,7 @@ export default function SynthCutConsole() {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [brandId, setBrandId] = useState("42c00392-4dab-4c8a-aa1f-f7283158d788");
+  const [newBrandName, setNewBrandName] = useState("");
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "1:1" | "16:9">("9:16");
   const [language, setLanguage] = useState<"en" | "lg" | "sw">("en");
   const [hookPrompt, setHookPrompt] = useState("Quick 3-second street-style reveal");
@@ -45,6 +55,8 @@ export default function SynthCutConsole() {
   );
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [events, setEvents] = useState<JobEventRow[]>([]);
 
   const refresh = useCallback(async () => {
     const data = await fetchConsoleData();
@@ -59,6 +71,11 @@ export default function SynthCutConsole() {
         if (!active) return;
         setBrands(data.brands);
         setJobs(data.jobs);
+        if (data.brands.length > 0) {
+          setBrandId((prev) =>
+            data.brands.some((b) => b.id === prev) ? prev : data.brands[0].id
+          );
+        }
       })
       .catch(() => {
         // Keep current UI state on initial load error
@@ -67,6 +84,43 @@ export default function SynthCutConsole() {
       active = false;
     };
   }, []);
+
+  async function loadEvents(jobId: string) {
+    setSelectedJobId(jobId);
+    const res = await fetch(`/api/jobs/${jobId}/events`);
+    if (res.ok) {
+      const json = (await res.json()) as { events?: JobEventRow[] };
+      setEvents(json.events ?? []);
+    } else {
+      setEvents([]);
+    }
+  }
+
+  async function handleCreateBrand() {
+    const trimmed = newBrandName.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/brands", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed, defaultLanguage: language }),
+      });
+      const json = (await res.json()) as { brand?: Brand; error?: string };
+      if (!res.ok || !json.brand) {
+        throw new Error(json.error ?? "Failed to create brand");
+      }
+      setNewBrandName("");
+      setBrandId(json.brand.id);
+      setMessage(`Created brand "${json.brand.name}"`);
+      await refresh();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Failed to create brand");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleCreateAndRun(runImmediately: boolean) {
     setBusy(true);
@@ -98,6 +152,7 @@ export default function SynthCutConsole() {
       }
 
       await refresh();
+      await loadEvents(createJson.job.id);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Operation failed");
     } finally {
@@ -114,6 +169,7 @@ export default function SynthCutConsole() {
       if (!res.ok) throw new Error(json.error ?? "Run failed");
       setMessage(`Ran job ${jobId}`);
       await refresh();
+      await loadEvents(jobId);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Run failed");
     } finally {
@@ -130,6 +186,25 @@ export default function SynthCutConsole() {
         </p>
       </header>
 
+      <section className="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 p-4">
+        <label className="grid flex-1 gap-1 text-sm">
+          <span className="font-medium">New Brand</span>
+          <input
+            className="rounded border px-3 py-2"
+            placeholder="e.g. Nakasero Roasters"
+            value={newBrandName}
+            onChange={(e) => setNewBrandName(e.target.value)}
+          />
+        </label>
+        <button
+          disabled={busy || !newBrandName.trim()}
+          onClick={() => void handleCreateBrand()}
+          className="rounded border px-4 py-2 text-sm font-medium disabled:opacity-50"
+        >
+          Add Brand
+        </button>
+      </section>
+
       <section className="grid gap-4 rounded-xl border border-zinc-200 p-5">
         <div className="grid gap-4 sm:grid-cols-3">
           <label className="grid gap-1 text-sm">
@@ -139,9 +214,7 @@ export default function SynthCutConsole() {
               value={brandId}
               onChange={(e) => setBrandId(e.target.value)}
             >
-              {brands.length === 0 && (
-                <option value={brandId}>{brandId}</option>
-              )}
+              {brands.length === 0 && <option value={brandId}>{brandId}</option>}
               {brands.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name}
@@ -237,15 +310,24 @@ export default function SynthCutConsole() {
                   <div className="text-zinc-600">{job.brief.script}</div>
                 )}
               </div>
-              {job.status === "queued" && (
+              <div className="flex gap-2">
                 <button
                   disabled={busy}
-                  onClick={() => void handleRunExisting(job.id)}
+                  onClick={() => void loadEvents(job.id)}
                   className="rounded border px-3 py-1.5 text-xs font-medium"
                 >
-                  Run
+                  Events
                 </button>
-              )}
+                {job.status === "queued" && (
+                  <button
+                    disabled={busy}
+                    onClick={() => void handleRunExisting(job.id)}
+                    className="rounded border px-3 py-1.5 text-xs font-medium"
+                  >
+                    Run
+                  </button>
+                )}
+              </div>
             </div>
           ))}
           {jobs.length === 0 && (
@@ -253,6 +335,36 @@ export default function SynthCutConsole() {
           )}
         </div>
       </section>
+
+      {selectedJobId && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-medium">
+              Job Events <span className="font-mono text-xs text-zinc-500">{selectedJobId}</span>
+            </h2>
+            <button
+              onClick={() => setSelectedJobId(null)}
+              className="text-xs text-zinc-500 underline"
+            >
+              Close
+            </button>
+          </div>
+          <div className="divide-y rounded-xl border border-zinc-200">
+            {events.map((ev) => (
+              <div key={ev.id} className="flex items-center justify-between gap-4 p-3 text-xs">
+                <div>
+                  <span className="font-semibold">{ev.stage}</span>{" "}
+                  <span className="text-zinc-500">({ev.provider ?? "mock"})</span>
+                </div>
+                <div className="font-mono">${Number(ev.cost_usd ?? 0).toFixed(4)}</div>
+              </div>
+            ))}
+            {events.length === 0 && (
+              <div className="p-3 text-xs text-zinc-500">No events recorded yet.</div>
+            )}
+          </div>
+        </section>
+      )}
     </main>
   );
 }
