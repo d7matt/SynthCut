@@ -12,7 +12,7 @@ export interface CleanProductImageInput {
   promptHint: string;
 }
 
-const DEFAULT_FAL_HOOK_ENDPOINT = "https://fal.run/fal-ai/fast-svd";
+const DEFAULT_FAL_HOOK_ENDPOINT = "https://fal.run/fal-ai/veo3.1/fast/image-to-video";
 const DEFAULT_FAL_IMAGE_ENDPOINT = "https://fal.run/fal-ai/birefnet";
 
 export async function generateFalHookClip(

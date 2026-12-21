@@ -73,12 +73,63 @@ export async function runJob(jobId: string) {
       : { provider: "skipped", costUsd: 0, data: { cleanedImageUrl: null } };
     await logEvent("image_cleanup", imageResult.costUsd, imageResult.data, imageResult.provider);
 
-    const hookResult = await adapters.hooks.generateHookClip({
+    const hookInput = {
       imageUrl: imageResult.data.cleanedImageUrl ?? brief.productImageUrl,
       prompt: brief.hookPrompt ?? "High-energy 3-second opening hook for Ugandan creators",
       durationSec: 5,
       aspectRatio,
-    });
+    };
+
+    let hookResult: {
+      provider: string;
+      costUsd: number;
+      data: Record<string, unknown>;
+    };
+
+    if (process.env.SKIP_FAL_HOOK === "true") {
+      hookResult = {
+        provider: "skipped",
+        costUsd: 0,
+        data: {
+          clipUrl: null,
+          sourceImageUrl: hookInput.imageUrl ?? null,
+          model: "disabled-zero-budget",
+          reason: "SKIP_FAL_HOOK=true",
+        },
+      };
+    } else {
+      try {
+        const res = await adapters.hooks.generateHookClip(hookInput);
+        hookResult = {
+          provider: res.provider,
+          costUsd: res.costUsd,
+          data: res.data as Record<string, unknown>,
+        };
+      } catch (hookErr) {
+        const msg = hookErr instanceof Error ? hookErr.message : String(hookErr);
+        const isBillingLock =
+          msg.includes("(403)") ||
+          msg.toLowerCase().includes("exhausted balance") ||
+          msg.toLowerCase().includes("user is locked");
+
+        if (!isBillingLock) {
+          throw hookErr;
+        }
+
+        hookResult = {
+          provider: "skipped",
+          costUsd: 0,
+          data: {
+            clipUrl: null,
+            sourceImageUrl: hookInput.imageUrl ?? null,
+            model: "fal-billing-locked",
+            fallback: true,
+            reason: msg,
+          },
+        };
+      }
+    }
+
     await logEvent("hook_video", hookResult.costUsd, hookResult.data, hookResult.provider);
 
     const voiceResult = await adapters.voices.synthesizeVoice({
