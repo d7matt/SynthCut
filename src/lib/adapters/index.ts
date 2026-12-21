@@ -1,4 +1,5 @@
 import { synthesizeElevenLabsVoice } from "@/lib/adapters/elevenlabs";
+import { generateFalHookClip } from "@/lib/adapters/fal";
 
 export type ProviderId = "mock" | "fal" | "replicate" | "elevenlabs";
 
@@ -7,7 +8,9 @@ export function getProviderId(): ProviderId {
   if (raw === "fal" || raw === "replicate" || raw === "elevenlabs" || raw === "mock") {
     return raw;
   }
-  return process.env.ELEVENLABS_API_KEY?.trim() ? "elevenlabs" : "mock";
+  if (process.env.ELEVENLABS_API_KEY?.trim()) return "elevenlabs";
+  if (process.env.FAL_KEY?.trim()) return "fal";
+  return "mock";
 }
 
 export function getMediaAdapters(provider: ProviderId = getProviderId()) {
@@ -31,6 +34,9 @@ export function getMediaAdapters(provider: ProviderId = getProviderId()) {
         durationSec: number;
         aspectRatio: "9:16" | "1:1" | "16:9";
       }) {
+        if (provider === "fal" || (!process.env.SYNTHCUT_PROVIDER && process.env.FAL_KEY?.trim())) {
+          return generateFalHookClip(input);
+        }
         return {
           provider: "mock",
           costUsd: 0,
